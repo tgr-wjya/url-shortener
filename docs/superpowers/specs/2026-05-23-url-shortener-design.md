@@ -240,6 +240,8 @@ TTL: none
 |  [ Continue ]  or  Go now        |
 |                                  |
 +----------------------------------+
+|  made with ◉‿◉                   |
++----------------------------------+
 ```
 
 ### Behavior
@@ -255,6 +257,7 @@ TTL: none
 - Vanilla JavaScript for countdown timer
 - No external dependencies/CDNs (security + speed)
 - Mobile-responsive (viewport meta tag, flexible layout)
+- Footer signature: "made with ◉‿◉" (personal branding)
 
 ## Logging Strategy
 
