@@ -1,4 +1,4 @@
-import { describe, test, expect, spyOn, afterEach } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { logger } from "../../src/utils/logger";
 
 describe("Logger", () => {

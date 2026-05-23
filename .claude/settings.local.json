@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bun test *)",
+      "Bash(git add *)",
+      "Bash(git commit -m 'feat: add Redis client with connection management *)"
+    ]
+  }
+}

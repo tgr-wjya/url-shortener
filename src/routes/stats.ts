@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { getUrl } from "../services/shortener";
 import { redis } from "../services/redis";
+import { getUrl } from "../services/shortener";
 
 export const statsRoute = new Hono();
 

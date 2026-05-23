@@ -19,7 +19,7 @@ healthRoute.get("/health", async (c) => {
         redis: "disconnected",
         timestamp: new Date().toISOString(),
       },
-      503
+      503,
     );
   }
 });

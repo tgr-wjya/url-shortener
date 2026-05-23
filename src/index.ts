@@ -4,8 +4,8 @@ import { logger as honoLogger } from "hono/logger";
 import { apiKeyAuth } from "./middleware/auth";
 import { rateLimit } from "./middleware/rateLimit";
 import { healthRoute } from "./routes/health";
-import { shortenRoute } from "./routes/shorten";
 import { redirectRoute } from "./routes/redirect";
+import { shortenRoute } from "./routes/shorten";
 import { statsRoute } from "./routes/stats";
 
 const app = new Hono();
@@ -18,7 +18,7 @@ app.use(
     origin: ["https://tegarwk.dev", "http://localhost:3000"],
     allowMethods: ["GET", "POST", "OPTIONS"],
     allowHeaders: ["Content-Type", "X-API-Key"],
-  })
+  }),
 );
 
 // Security headers

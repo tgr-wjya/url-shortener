@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { rateLimit } from "../../src/middleware/rateLimit";
 import { redis } from "../../src/services/redis";

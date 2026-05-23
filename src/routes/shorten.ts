@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { validateUrl } from "../services/validator";
 import { saveUrl } from "../services/shortener";
+import { validateUrl } from "../services/validator";
 import { logger } from "../utils/logger";
 
 export const shortenRoute = new Hono();
@@ -22,10 +22,7 @@ shortenRoute.post("/api/shorten", async (c) => {
   // Validate custom slug if provided
   if (customSlug) {
     if (!/^[a-zA-Z0-9]{3,20}$/.test(customSlug)) {
-      return c.json(
-        { error: "Custom slug must be 3-20 alphanumeric characters" },
-        400
-      );
+      return c.json({ error: "Custom slug must be 3-20 alphanumeric characters" }, 400);
     }
   }
 
@@ -43,7 +40,7 @@ shortenRoute.post("/api/shorten", async (c) => {
         shortUrl,
         destination: url,
       },
-      201
+      201,
     );
   } catch (error) {
     if (error instanceof Error && error.message.includes("already exists")) {

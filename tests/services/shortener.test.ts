@@ -1,6 +1,6 @@
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { generateShortCode, saveUrl, getUrl } from "../../src/services/shortener";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { redis } from "../../src/services/redis";
+import { generateShortCode, getUrl, saveUrl } from "../../src/services/shortener";
 
 describe("Short Code Generator", () => {
   test("generates 6-character alphanumeric code", () => {

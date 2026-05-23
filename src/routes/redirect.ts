@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { html } from "hono/html";
-import { getUrl } from "../services/shortener";
 import { redis } from "../services/redis";
+import { getUrl } from "../services/shortener";
 import { logger } from "../utils/logger";
 import { generateConfirmationPage } from "../views/confirmation";
 

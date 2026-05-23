@@ -21,11 +21,9 @@ export async function rateLimit(c: Context, next: Next): Promise<Response | void
 
     const ttl = await redis.ttl(key);
 
-    return c.json(
-      { error: "Rate limit exceeded. Try again later." },
-      429,
-      { "Retry-After": ttl.toString() }
-    );
+    return c.json({ error: "Rate limit exceeded. Try again later." }, 429, {
+      "Retry-After": ttl.toString(),
+    });
   }
 
   await next();

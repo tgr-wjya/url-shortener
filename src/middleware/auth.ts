@@ -6,7 +6,6 @@ if (!API_KEY) {
   throw new Error("API_KEY environment variable is required");
 }
 
-
 export async function apiKeyAuth(c: Context, next: Next): Promise<Response | void> {
   const providedKey = c.req.header("X-API-Key");
 
