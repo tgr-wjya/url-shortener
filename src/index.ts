@@ -7,6 +7,9 @@ import { healthRoute } from "./routes/health";
 import { redirectRoute } from "./routes/redirect";
 import { shortenRoute } from "./routes/shorten";
 import { statsRoute } from "./routes/stats";
+import { lengthenRoute } from "./routes/evil/lengthen";
+import { evilRedirectRoute } from "./routes/evil/redirect";
+import { evilStatsRoute } from "./routes/evil/stats";
 
 const app = new Hono();
 
@@ -37,9 +40,18 @@ app.use("/api/*", apiKeyAuth);
 app.route("/", shortenRoute);
 app.route("/", statsRoute);
 
+// Evil API routes (auth required, no rate limit)
+app.use("/evil/*", apiKeyAuth);
+app.route("/", lengthenRoute);
+app.route("/", evilStatsRoute);
+
 // Redirect routes (no auth, rate limit enabled)
 app.use("/:code", rateLimit);
 app.route("/", redirectRoute);
+
+// Evil redirect routes (no auth, rate limit enabled)
+app.use("/evil/:code", rateLimit);
+app.route("/", evilRedirectRoute);
 
 // 404 handler
 app.notFound((c) => {
