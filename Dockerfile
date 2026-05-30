@@ -3,7 +3,7 @@ FROM oven/bun:1 AS deps
 
 WORKDIR /app
 
-COPY package.json bun.lockb ./
+COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production
 
 # Stage 2: Runner
@@ -18,8 +18,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 # Create non-root user
-RUN addgroup --system --gid 1001 nodejs && \
-    adduser --system --uid 1001 hono
+RUN groupadd -r -g 1001 nodejs && \
+    useradd -r -u 1001 -g nodejs hono
 
 USER hono
 

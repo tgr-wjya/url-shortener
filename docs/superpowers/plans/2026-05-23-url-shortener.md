@@ -967,7 +967,7 @@ describe("Rate Limit Middleware", () => {
     
     expect(res.status).toBe(429);
     const body = await res.json();
-    expect(body.error).toContain("rate limit");
+    expect(body.error).toContain("Rate limit exceeded. Try again later.");
     
     const retryAfter = res.headers.get("Retry-After");
     expect(retryAfter).toBeTruthy();
