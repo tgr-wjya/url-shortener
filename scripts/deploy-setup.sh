@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# deploy-setup.sh - Provision Azure resources for Hono URL Shortener (Idempotent)
-# Registers providers, sets up RG, Storage Account, File Shares, CAE, Redis, and App Placeholders.
+# deploy-setup.sh - Provision Azure resources for Hono URL Shortener (Idempotent, Single Environment)
+# Registers providers, sets up RG, Storage Account, File Shares, a single CAE, Redis, and App Placeholders.
 
 set -euo pipefail
 
@@ -16,11 +16,11 @@ NC='\033[0m' # No Color
 RG_NAME="rg-url-shortener"
 LOCATION="southeastasia"
 STORAGE_ACCOUNT_NAME="sturlshortener"
-DEV_CAE_NAME="cae-url-shortener-dev"
-PROD_CAE_NAME="cae-url-shortener-prod"
+CAE_NAME="cae-url-shortener"
 DEV_SHARE_NAME="redis-data-dev"
 PROD_SHARE_NAME="redis-data-prod"
-STORAGE_DEFINITION_NAME="redis-storage"
+DEV_STORAGE_DEF="redis-storage-dev"
+PROD_STORAGE_DEF="redis-storage-prod"
 
 log_info() {
   echo -e "${BLUE}[INFO]${NC} $1"
@@ -80,7 +80,6 @@ fi
 
 # 4. Create Storage Account
 log_info "Checking Storage Account '$STORAGE_ACCOUNT_NAME'..."
-# Storage account name must be unique globally
 if ! az storage account show -g "$RG_NAME" -n "$STORAGE_ACCOUNT_NAME" &> /dev/null; then
   log_info "Checking name availability for '$STORAGE_ACCOUNT_NAME'..."
   NAME_AVAILABLE=$(az storage account check-name --name "$STORAGE_ACCOUNT_NAME" --query "nameAvailable" -o tsv)
@@ -120,48 +119,48 @@ for share in "$DEV_SHARE_NAME" "$PROD_SHARE_NAME"; do
   fi
 done
 
-# 6. Create Container Apps Environments & Bind Storage
-setup_environment() {
-  local env_name=$1
+# 6. Create the single Container Apps Environment
+log_info "Checking Container Apps Environment '$CAE_NAME'..."
+if ! az containerapp env show -n "$CAE_NAME" -g "$RG_NAME" &> /dev/null; then
+  log_info "Creating Container Apps Environment '$CAE_NAME'..."
+  az containerapp env create \
+    -n "$CAE_NAME" \
+    -g "$RG_NAME" \
+    --location "$LOCATION" > /dev/null
+  log_success "Environment '$CAE_NAME' created."
+else
+  log_info "Environment '$CAE_NAME' already exists."
+fi
+
+# 7. Bind both Storage shares to the single Environment
+map_storage_to_env() {
+  local storage_def=$1
   local share_name=$2
   
-  log_info "Checking Container Apps Environment '$env_name'..."
-  if ! az containerapp env show -n "$env_name" -g "$RG_NAME" &> /dev/null; then
-    log_info "Creating Container Apps Environment '$env_name'..."
-    az containerapp env create \
-      -n "$env_name" \
-      -g "$RG_NAME" \
-      --location "$LOCATION" > /dev/null
-    log_success "Environment '$env_name' created."
-  else
-    log_info "Environment '$env_name' already exists."
-  fi
-
-  # Check storage mapping in Environment
-  log_info "Checking Storage mapping '$STORAGE_DEFINITION_NAME' in '$env_name'..."
-  if ! az containerapp env storage show -n "$env_name" -g "$RG_NAME" --storage-name "$STORAGE_DEFINITION_NAME" &> /dev/null; then
-    log_info "Mapping storage share '$share_name' to environment '$env_name'..."
+  log_info "Checking Storage mapping '$storage_def' in '$CAE_NAME'..."
+  if ! az containerapp env storage show -n "$CAE_NAME" -g "$RG_NAME" --storage-name "$storage_def" &> /dev/null; then
+    log_info "Mapping storage share '$share_name' to environment '$CAE_NAME' under definition '$storage_def'..."
     az containerapp env storage set \
-      -n "$env_name" \
+      -n "$CAE_NAME" \
       -g "$RG_NAME" \
-      --storage-name "$STORAGE_DEFINITION_NAME" \
+      --storage-name "$storage_def" \
       --azure-file-account-name "$STORAGE_ACCOUNT_NAME" \
       --azure-file-account-key "$STORAGE_KEY" \
       --azure-file-share-name "$share_name" \
       --access-mode ReadWrite > /dev/null
     log_success "Storage mapped."
   else
-    log_info "Storage mapping '$STORAGE_DEFINITION_NAME' already configured."
+    log_info "Storage mapping '$storage_def' already configured."
   fi
 }
 
-setup_environment "$DEV_CAE_NAME" "$DEV_SHARE_NAME"
-setup_environment "$PROD_CAE_NAME" "$PROD_SHARE_NAME"
+map_storage_to_env "$DEV_STORAGE_DEF" "$DEV_SHARE_NAME"
+map_storage_to_env "$PROD_STORAGE_DEF" "$PROD_SHARE_NAME"
 
-# 7. Deploy Redis Containers (Internal Ingress, Port 6379, Mounted Volume)
+# 8. Deploy Redis Containers (Internal Ingress, Port 6379, Mounted Volume)
 setup_redis() {
-  local env_name=$1
-  local redis_name=$2
+  local redis_name=$1
+  local storage_def=$2
   
   log_info "Checking Redis Container App '$redis_name'..."
   if ! az containerapp show -n "$redis_name" -g "$RG_NAME" &> /dev/null; then
@@ -169,13 +168,13 @@ setup_redis() {
     az containerapp create \
       -n "$redis_name" \
       -g "$RG_NAME" \
-      --environment "$env_name" \
+      --environment "$CAE_NAME" \
       --image redis:7-alpine \
       --cpu 0.25 --memory 0.5Gi \
       --min-replicas 1 --max-replicas 1 \
       --ingress internal --target-port 6379 \
       --args "redis-server" "--appendonly" "yes" "--save" "60" "1" \
-      --volumes "[{\"name\":\"redis-volume\",\"type\":\"azureFile\",\"storageName\":\"$STORAGE_DEFINITION_NAME\"}]" \
+      --volumes "[{\"name\":\"redis-volume\",\"type\":\"azureFile\",\"storageName\":\"$storage_def\"}]" \
       --volume-mounts "[{\"volumeName\":\"redis-volume\",\"mountPath\":\"/data\"}]" > /dev/null
     log_success "Redis container '$redis_name' deployed successfully."
   else
@@ -183,23 +182,21 @@ setup_redis() {
   fi
 }
 
-setup_redis "$DEV_CAE_NAME" "ca-redis-dev"
-setup_redis "$PROD_CAE_NAME" "ca-redis-prod"
+setup_redis "ca-redis-dev" "$DEV_STORAGE_DEF"
+setup_redis "ca-redis-prod" "$PROD_STORAGE_DEF"
 
-# 8. Deploy App Placeholders (External Ingress, Port 3000)
+# 9. Deploy App Placeholders (External Ingress, Port 3000)
 setup_app_placeholder() {
-  local env_name=$1
   local app_name=$2
   local redis_url=$3
   
   log_info "Checking App Container App '$app_name'..."
   if ! az containerapp show -n "$app_name" -g "$RG_NAME" &> /dev/null; then
     log_info "Deploying placeholder Container App '$app_name'..."
-    # Create app placeholder with basic image
     az containerapp create \
       -n "$app_name" \
       -g "$RG_NAME" \
-      --environment "$env_name" \
+      --environment "$CAE_NAME" \
       --image nginx:alpine \
       --cpu 0.25 --memory 0.5Gi \
       --min-replicas 0 --max-replicas 2 \
@@ -220,10 +217,10 @@ setup_app_placeholder() {
   fi
 }
 
-setup_app_placeholder "$DEV_CAE_NAME" "ca-app-dev" "redis://ca-redis-dev:6379"
-setup_app_placeholder "$PROD_CAE_NAME" "ca-app-prod" "redis://ca-redis-prod:6379"
+setup_app_placeholder "$CAE_NAME" "ca-app-dev" "redis://ca-redis-dev:6379"
+setup_app_placeholder "$CAE_NAME" "ca-app-prod" "redis://ca-redis-prod:6379"
 
-# 9. Create Service Principal for GitHub Actions scoped to Resource Group
+# 10. Create Service Principal for GitHub Actions scoped to Resource Group
 log_info "Generating deployment credentials for GitHub Actions..."
 SP_NAME="sp-github-url-shortener"
 SP_JSON=$(az ad sp create-for-rbac --name "$SP_NAME" --role contributor --scopes "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RG_NAME" --sdk-auth 2>/dev/null || true)
