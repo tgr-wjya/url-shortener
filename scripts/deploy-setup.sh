@@ -157,57 +157,67 @@ map_storage_to_env() {
 map_storage_to_env "$DEV_STORAGE_DEF" "$DEV_SHARE_NAME"
 map_storage_to_env "$PROD_STORAGE_DEF" "$PROD_SHARE_NAME"
 
-# 8. Deploy Redis Containers using temporary YAML configs (to enable volume mounts)
+# 8. Deploy Redis Containers (Create basic container, then update with volumes using Bun & JSON update)
 setup_redis() {
   local redis_name=$1
   local storage_def=$2
   
   log_info "Checking Redis Container App '$redis_name'..."
   if ! az containerapp show -n "$redis_name" -g "$RG_NAME" &> /dev/null; then
-    log_info "Deploying Redis container '$redis_name' with persistent storage..."
-    
-    # Create temporary YAML file since CLI doesn't support volumes directly in 'create'
-    local temp_yaml=$(mktemp)
-    
-    cat <<EOF > "$temp_yaml"
-location: $LOCATION
-properties:
-  configuration:
-    ingress:
-      external: false
-      targetPort: 6379
-      transport: tcp
-  template:
-    containers:
-      - image: redis:7-alpine
-        name: redis
-        args:
-          - redis-server
-          - --appendonly
-          - "yes"
-          - --save
-          - "60"
-          - "1"
-        resources:
-          cpu: 0.25
-          memory: 0.5Gi
-        volumeMounts:
-          - mountPath: /data
-            volumeName: redis-volume
-    volumes:
-      - name: redis-volume
-        storageName: $storage_def
-        storageType: AzureFile
-EOF
-
+    log_info "Creating basic Redis container '$redis_name'..."
     az containerapp create \
       -n "$redis_name" \
       -g "$RG_NAME" \
       --environment "$CAE_NAME" \
-      --yaml "$temp_yaml" > /dev/null
+      --image redis:7-alpine \
+      --cpu 0.25 --memory 0.5Gi \
+      --min-replicas 1 --max-replicas 1 \
+      --ingress internal --target-port 6379 > /dev/null
+
+    log_info "Configuring persistent storage volume for '$redis_name'..."
+    
+    # 1. Export JSON configuration
+    az containerapp show -n "$redis_name" -g "$RG_NAME" -o json > "${redis_name}.json"
+    
+    # 2. Modify JSON in-place using Bun (since CLI doesn't support volumes directly in 'create')
+    bun -e "
+      const fs = require('fs');
+      const file = '${redis_name}.json';
+      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       
-    rm -f "$temp_yaml"
-    log_success "Redis container '$redis_name' deployed successfully."
+      // Configure Volume
+      data.properties.template.volumes = [{
+        name: 'redis-volume',
+        storageName: '${storage_def}',
+        storageType: 'AzureFile'
+      }];
+      
+      // Configure Volume Mount inside the container
+      data.properties.template.containers[0].volumeMounts = [{
+        volumeName: 'redis-volume',
+        mountPath: '/data'
+      }];
+      
+      // Configure Command Arguments for persistence
+      data.properties.template.containers[0].args = [
+        'redis-server',
+        '--appendonly',
+        'yes',
+        '--save',
+        '60',
+        '1'
+      ];
+      
+      fs.writeFileSync(file, JSON.stringify(data, null, 2));
+    "
+    
+    # 3. Update the container app using the modified JSON configuration
+    az containerapp update -n "$redis_name" -g "$RG_NAME" --yaml "${redis_name}.json" > /dev/null
+    
+    # 4. Clean up temporary file
+    rm -f "${redis_name}.json"
+    
+    log_success "Redis container '$redis_name' deployed with persistent storage successfully."
   else
     log_info "Redis container '$redis_name' already exists."
   fi
