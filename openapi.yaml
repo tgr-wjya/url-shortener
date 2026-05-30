@@ -1,0 +1,533 @@
+openapi: 3.1.0
+info:
+  title: URL Shortener API
+  description: A URL shortener service with a twist - includes both normal shortening and "evil" URL lengthening features.
+  version: 1.0.0
+  contact:
+    name: Tegar Wijaya Kusuma
+    url: https://tegarwk.dev
+servers:
+  - url: https://tegarwk.dev
+    description: Production server
+  - url: http://localhost:3000
+    description: Local development server
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key for authentication
+
+  schemas:
+    Error:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Error message
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - redis
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum: [ok, error]
+        redis:
+          type: string
+          enum: [connected, disconnected]
+        timestamp:
+          type: string
+          format: date-time
+
+    ShortenRequest:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          format: uri
+          description: The URL to shorten
+          example: https://example.com/very/long/path
+        customSlug:
+          type: string
+          pattern: ^[a-zA-Z0-9]{3,20}$
+          description: Optional custom slug (3-20 alphanumeric characters)
+          example: my-link
+
+    ShortenResponse:
+      type: object
+      required:
+        - shortCode
+        - shortUrl
+        - destination
+      properties:
+        shortCode:
+          type: string
+          description: The generated short code
+          example: abc123
+        shortUrl:
+          type: string
+          format: uri
+          description: The complete short URL
+          example: https://tegarwk.dev/abc123
+        destination:
+          type: string
+          format: uri
+          description: The original destination URL
+          example: https://example.com/very/long/path
+
+    StatsResponse:
+      type: object
+      required:
+        - shortCode
+        - destination
+        - clicks
+        - createdAt
+      properties:
+        shortCode:
+          type: string
+          description: The short code
+          example: abc123
+        destination:
+          type: string
+          format: uri
+          description: The destination URL
+          example: https://example.com
+        clicks:
+          type: integer
+          description: Number of times the link has been clicked
+          example: 42
+        createdAt:
+          type: string
+          format: date-time
+          description: When the short link was created
+
+    EvilLengthenRequest:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          format: uri
+          description: The URL to make sketchy-looking
+          example: https://example.com
+        customSlug:
+          type: string
+          pattern: ^[a-zA-Z0-9]{3,20}$
+          description: Optional custom slug (3-20 alphanumeric characters)
+          example: trust-me
+
+    EvilLengthenResponse:
+      type: object
+      required:
+        - shortCode
+        - evilUrl
+        - destination
+      properties:
+        shortCode:
+          type: string
+          description: The generated code
+          example: xyz789
+        evilUrl:
+          type: string
+          format: uri
+          description: The sketchy-looking URL with tracking parameters
+          example: https://tegarwk.dev/evil/xyz789?utm_source=newsletter&campaign_id=spring2024&tracking_pixel=a8b9c0d1
+        destination:
+          type: string
+          format: uri
+          description: The original destination URL
+          example: https://example.com
+
+    EvilStatsResponse:
+      type: object
+      required:
+        - shortCode
+        - evilUrl
+        - destination
+        - clicks
+        - createdAt
+      properties:
+        shortCode:
+          type: string
+          description: The short code
+          example: xyz789
+        evilUrl:
+          type: string
+          format: uri
+          description: The evil URL (without query parameters)
+          example: https://tegarwk.dev/evil/xyz789
+        destination:
+          type: string
+          format: uri
+          description: The destination URL
+          example: https://example.com
+        clicks:
+          type: integer
+          description: Number of times the link has been clicked
+          example: 13
+        createdAt:
+          type: string
+          format: date-time
+          description: When the evil link was created
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      description: Check the health status of the service and Redis connection
+      operationId: getHealth
+      tags:
+        - System
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+                redis: connected
+                timestamp: '2026-05-25T10:30:00.000Z'
+        '503':
+          description: Service is unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: error
+                redis: disconnected
+                timestamp: '2026-05-25T10:30:00.000Z'
+
+  /api/shorten:
+    post:
+      summary: Shorten a URL
+      description: Create a shortened URL. Requires API key authentication.
+      operationId: shortenUrl
+      tags:
+        - URL Shortener
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortenRequest'
+            example:
+              url: https://example.com/very/long/path
+              customSlug: my-link
+      responses:
+        '201':
+          description: URL shortened successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShortenResponse'
+              example:
+                shortCode: my-link
+                shortUrl: https://tegarwk.dev/my-link
+                destination: https://example.com/very/long/path
+        '400':
+          description: Bad request (invalid URL or custom slug)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                missingUrl:
+                  value:
+                    error: URL is required
+                invalidUrl:
+                  value:
+                    error: Invalid URL format
+                invalidSlug:
+                  value:
+                    error: Custom slug must be 3-20 alphanumeric characters
+        '401':
+          description: Unauthorized (missing or invalid API key)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Unauthorized
+        '409':
+          description: Conflict (custom slug already exists)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Custom slug already exists
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Failed to create short link
+
+  /api/stats/{code}:
+    get:
+      summary: Get statistics for a short link
+      description: Retrieve statistics including click count for a shortened URL. Requires API key authentication.
+      operationId: getStats
+      tags:
+        - URL Shortener
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          description: The short code to get stats for
+          schema:
+            type: string
+          example: abc123
+      responses:
+        '200':
+          description: Statistics retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsResponse'
+              example:
+                shortCode: abc123
+                destination: https://example.com
+                clicks: 42
+                createdAt: '2026-05-25T10:00:00.000Z'
+        '401':
+          description: Unauthorized (missing or invalid API key)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Unauthorized
+        '404':
+          description: Short link not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Short link not found
+
+  /{code}:
+    get:
+      summary: Redirect to destination URL
+      description: Access a shortened URL and get redirected to the destination. Returns an HTML confirmation page. Rate limited.
+      operationId: redirect
+      tags:
+        - URL Shortener
+      parameters:
+        - name: code
+          in: path
+          required: true
+          description: The short code to redirect
+          schema:
+            type: string
+          example: abc123
+      responses:
+        '200':
+          description: Confirmation page with redirect
+          content:
+            text/html:
+              schema:
+                type: string
+                description: HTML confirmation page
+        '404':
+          description: Short link not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Short link not found
+        '429':
+          description: Too many requests (rate limit exceeded)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Too many requests
+
+  /evil/make-sketchy:
+    post:
+      summary: Make a URL look sketchy
+      description: Create a long, suspicious-looking URL with fake tracking parameters. Requires API key authentication.
+      operationId: makeUrlSketchy
+      tags:
+        - Evil URL Lengthener
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvilLengthenRequest'
+            example:
+              url: https://example.com
+              customSlug: trust-me
+      responses:
+        '201':
+          description: Evil URL created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvilLengthenResponse'
+              example:
+                shortCode: trust-me
+                evilUrl: https://tegarwk.dev/evil/trust-me?utm_source=newsletter&campaign_id=spring2024&tracking_pixel=a8b9c0d1&session_ref=usr_8x9y0z
+                destination: https://example.com
+        '400':
+          description: Bad request (invalid URL or custom slug)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                missingUrl:
+                  value:
+                    error: URL is required
+                invalidUrl:
+                  value:
+                    error: Invalid URL format
+                invalidSlug:
+                  value:
+                    error: Custom slug must be 3-20 alphanumeric characters
+        '401':
+          description: Unauthorized (missing or invalid API key)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Unauthorized
+        '409':
+          description: Conflict (custom slug already exists)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Custom slug already exists
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Failed to create evil link
+
+  /evil/trust-me-bro/{code}:
+    get:
+      summary: Get statistics for an evil link
+      description: Retrieve statistics including click count for an evil URL. Requires API key authentication.
+      operationId: getEvilStats
+      tags:
+        - Evil URL Lengthener
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          description: The code to get stats for
+          schema:
+            type: string
+          example: xyz789
+      responses:
+        '200':
+          description: Statistics retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvilStatsResponse'
+              example:
+                shortCode: xyz789
+                evilUrl: https://tegarwk.dev/evil/xyz789
+                destination: https://example.com
+                clicks: 13
+                createdAt: '2026-05-25T09:00:00.000Z'
+        '401':
+          description: Unauthorized (missing or invalid API key)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Unauthorized
+        '404':
+          description: Evil link not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Evil link not found
+
+  /evil/{code}:
+    get:
+      summary: Redirect evil URL to destination
+      description: Access an evil URL and get redirected to the destination. Returns an HTML confirmation page. Rate limited.
+      operationId: evilRedirect
+      tags:
+        - Evil URL Lengthener
+      parameters:
+        - name: code
+          in: path
+          required: true
+          description: The code to redirect
+          schema:
+            type: string
+          example: xyz789
+      responses:
+        '200':
+          description: Confirmation page with redirect
+          content:
+            text/html:
+              schema:
+                type: string
+                description: HTML confirmation page
+        '404':
+          description: Evil link not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Evil link not found
+        '429':
+          description: Too many requests (rate limit exceeded)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Too many requests
+
+tags:
+  - name: System
+    description: System health and status endpoints
+  - name: URL Shortener
+    description: Standard URL shortening operations
+  - name: Evil URL Lengthener
+    description: Evil URL lengthening operations (makes URLs look sketchy)
