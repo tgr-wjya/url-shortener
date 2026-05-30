@@ -32,7 +32,9 @@ lengthenRoute.post("/evil/make-sketchy", async (c) => {
 
     const host = c.req.header("host") || "tegarwk.dev";
     const params = generateTrackingParams();
-    const queryString = params.map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`).join("&");
+    const queryString = params
+      .map((p) => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`)
+      .join("&");
     const evilUrl = `https://${host}/evil/${code}?${queryString}`;
 
     return c.json(

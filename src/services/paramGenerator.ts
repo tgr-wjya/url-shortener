@@ -77,11 +77,7 @@ export function generateTrackingParams(count?: number): TrackingParam[] {
   const targetCount = count ?? Math.floor(Math.random() * 51) + 50; // 50-100
   const params: TrackingParam[] = [];
 
-  const generators = [
-    generateCorporateParam,
-    generateSketchyParam,
-    generateGibberishParam,
-  ];
+  const generators = [generateCorporateParam, generateSketchyParam, generateGibberishParam];
 
   for (let i = 0; i < targetCount; i++) {
     const generator = randomChoice(generators);

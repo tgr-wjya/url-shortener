@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { redis } from "../../services/redis";
 import { getEvilUrl } from "../../services/evilLengthener";
+import { redis } from "../../services/redis";
 import { logger } from "../../utils/logger";
 import { generateConfirmationPage } from "../../views/confirmation";
 

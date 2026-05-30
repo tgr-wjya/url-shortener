@@ -3,13 +3,13 @@ import { cors } from "hono/cors";
 import { logger as honoLogger } from "hono/logger";
 import { apiKeyAuth } from "./middleware/auth";
 import { rateLimit } from "./middleware/rateLimit";
+import { lengthenRoute } from "./routes/evil/lengthen";
+import { evilRedirectRoute } from "./routes/evil/redirect";
+import { evilStatsRoute } from "./routes/evil/stats";
 import { healthRoute } from "./routes/health";
 import { redirectRoute } from "./routes/redirect";
 import { shortenRoute } from "./routes/shorten";
 import { statsRoute } from "./routes/stats";
-import { lengthenRoute } from "./routes/evil/lengthen";
-import { evilRedirectRoute } from "./routes/evil/redirect";
-import { evilStatsRoute } from "./routes/evil/stats";
 
 const app = new Hono();
 
