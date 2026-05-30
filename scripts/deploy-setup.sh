@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+
+# deploy-setup.sh - Provision Azure resources for Hono URL Shortener (Idempotent)
+# Registers providers, sets up RG, Storage Account, File Shares, CAE, Redis, and App Placeholders.
+
+set -euo pipefail
+
+# Colors for logging
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[0;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+# Global Configuration
+RG_NAME="rg-url-shortener"
+LOCATION="southeastasia"
+STORAGE_ACCOUNT_NAME="sturlshortener"
+DEV_CAE_NAME="cae-url-shortener-dev"
+PROD_CAE_NAME="cae-url-shortener-prod"
+DEV_SHARE_NAME="redis-data-dev"
+PROD_SHARE_NAME="redis-data-prod"
+STORAGE_DEFINITION_NAME="redis-storage"
+
+log_info() {
+  echo -e "${BLUE}[INFO]${NC} $1"
+}
+
+log_success() {
+  echo -e "${GREEN}[SUCCESS]${NC} $1"
+}
+
+log_warning() {
+  echo -e "${YELLOW}[WARNING]${NC} $1"
+}
+
+log_error() {
+  echo -e "${RED}[ERROR]${NC} $1"
+}
+
+# 1. Prerequisite Checks
+log_info "Running prerequisite checks..."
+if ! command -v az &> /dev/null; then
+  log_error "Azure CLI ('az') is not installed. Please install it and try again."
+  exit 1
+fi
+
+# Check if logged in
+log_info "Verifying Azure CLI authentication..."
+if ! az account show &> /dev/null; then
+  log_error "You are not logged into Azure CLI. Run 'az login' first."
+  exit 1
+fi
+
+SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+log_success "Authenticated to Subscription: $SUBSCRIPTION_ID"
+
+# 2. Register Resource Providers (Required for Container Apps)
+log_info "Verifying resource provider registration..."
+for provider in "Microsoft.App" "Microsoft.OperationalInsights"; do
+  STATUS=$(az provider show --namespace "$provider" --query registrationState -o tsv)
+  if [ "$STATUS" != "Registered" ]; then
+    log_info "Registering provider $provider..."
+    az provider register --namespace "$provider" --wait
+    log_success "$provider registered successfully."
+  else
+    log_info "Provider $provider is already registered."
+  fi
+done
+
+# 3. Create Resource Group
+log_info "Checking Resource Group '$RG_NAME'..."
+if ! az group show --name "$RG_NAME" &> /dev/null; then
+  log_info "Creating Resource Group '$RG_NAME' in '$LOCATION'..."
+  az group create --name "$RG_NAME" --location "$LOCATION" > /dev/null
+  log_success "Resource Group '$RG_NAME' created."
+else
+  log_info "Resource Group '$RG_NAME' already exists."
+fi
+
+# 4. Create Storage Account
+log_info "Checking Storage Account '$STORAGE_ACCOUNT_NAME'..."
+# Storage account name must be unique globally
+if ! az storage account show -g "$RG_NAME" -n "$STORAGE_ACCOUNT_NAME" &> /dev/null; then
+  log_info "Checking name availability for '$STORAGE_ACCOUNT_NAME'..."
+  NAME_AVAILABLE=$(az storage account check-name --name "$STORAGE_ACCOUNT_NAME" --query "nameAvailable" -o tsv)
+  if [ "$NAME_AVAILABLE" != "true" ]; then
+    log_error "Storage Account name '$STORAGE_ACCOUNT_NAME' is taken globally. Change STORAGE_ACCOUNT_NAME in script."
+    exit 1
+  fi
+  
+  log_info "Creating Storage Account '$STORAGE_ACCOUNT_NAME'..."
+  az storage account create \
+    -g "$RG_NAME" \
+    -n "$STORAGE_ACCOUNT_NAME" \
+    --location "$LOCATION" \
+    --sku Standard_LRS \
+    --kind StorageV2 \
+    --allow-blob-public-access false > /dev/null
+  log_success "Storage Account created."
+else
+  log_info "Storage Account '$STORAGE_ACCOUNT_NAME' already exists."
+fi
+
+# Get Storage Account Key
+STORAGE_KEY=$(az storage account keys list -g "$RG_NAME" -n "$STORAGE_ACCOUNT_NAME" --query "[0].value" -o tsv)
+
+# 5. Create File Shares for Redis persistence
+log_info "Configuring Redis file shares..."
+for share in "$DEV_SHARE_NAME" "$PROD_SHARE_NAME"; do
+  if ! az storage share show --account-name "$STORAGE_ACCOUNT_NAME" --account-key "$STORAGE_KEY" --name "$share" &> /dev/null; then
+    log_info "Creating File Share '$share'..."
+    az storage share create \
+      --account-name "$STORAGE_ACCOUNT_NAME" \
+      --account-key "$STORAGE_KEY" \
+      --name "$share" > /dev/null
+    log_success "File Share '$share' created."
+  else
+    log_info "File Share '$share' already exists."
+  fi
+done
+
+# 6. Create Container Apps Environments & Bind Storage
+setup_environment() {
+  local env_name=$1
+  local share_name=$2
+  
+  log_info "Checking Container Apps Environment '$env_name'..."
+  if ! az containerapp env show -n "$env_name" -g "$RG_NAME" &> /dev/null; then
+    log_info "Creating Container Apps Environment '$env_name'..."
+    az containerapp env create \
+      -n "$env_name" \
+      -g "$RG_NAME" \
+      --location "$LOCATION" > /dev/null
+    log_success "Environment '$env_name' created."
+  else
+    log_info "Environment '$env_name' already exists."
+  fi
+
+  # Check storage mapping in Environment
+  log_info "Checking Storage mapping '$STORAGE_DEFINITION_NAME' in '$env_name'..."
+  if ! az containerapp env storage show -n "$env_name" -g "$RG_NAME" --storage-name "$STORAGE_DEFINITION_NAME" &> /dev/null; then
+    log_info "Mapping storage share '$share_name' to environment '$env_name'..."
+    az containerapp env storage set \
+      -n "$env_name" \
+      -g "$RG_NAME" \
+      --storage-name "$STORAGE_DEFINITION_NAME" \
+      --azure-file-account-name "$STORAGE_ACCOUNT_NAME" \
+      --azure-file-account-key "$STORAGE_KEY" \
+      --azure-file-share-name "$share_name" \
+      --access-mode ReadWrite > /dev/null
+    log_success "Storage mapped."
+  else
+    log_info "Storage mapping '$STORAGE_DEFINITION_NAME' already configured."
+  fi
+}
+
+setup_environment "$DEV_CAE_NAME" "$DEV_SHARE_NAME"
+setup_environment "$PROD_CAE_NAME" "$PROD_SHARE_NAME"
+
+# 7. Deploy Redis Containers (Internal Ingress, Port 6379, Mounted Volume)
+setup_redis() {
+  local env_name=$1
+  local redis_name=$2
+  
+  log_info "Checking Redis Container App '$redis_name'..."
+  if ! az containerapp show -n "$redis_name" -g "$RG_NAME" &> /dev/null; then
+    log_info "Deploying Redis container '$redis_name' with persistent storage..."
+    az containerapp create \
+      -n "$redis_name" \
+      -g "$RG_NAME" \
+      --environment "$env_name" \
+      --image redis:7-alpine \
+      --cpu 0.25 --memory 0.5Gi \
+      --min-replicas 1 --max-replicas 1 \
+      --ingress internal --target-port 6379 \
+      --args "redis-server" "--appendonly" "yes" "--save" "60" "1" \
+      --volumes "[{\"name\":\"redis-volume\",\"type\":\"azureFile\",\"storageName\":\"$STORAGE_DEFINITION_NAME\"}]" \
+      --volume-mounts "[{\"volumeName\":\"redis-volume\",\"mountPath\":\"/data\"}]" > /dev/null
+    log_success "Redis container '$redis_name' deployed successfully."
+  else
+    log_info "Redis container '$redis_name' already exists."
+  fi
+}
+
+setup_redis "$DEV_CAE_NAME" "ca-redis-dev"
+setup_redis "$PROD_CAE_NAME" "ca-redis-prod"
+
+# 8. Deploy App Placeholders (External Ingress, Port 3000)
+setup_app_placeholder() {
+  local env_name=$1
+  local app_name=$2
+  local redis_url=$3
+  
+  log_info "Checking App Container App '$app_name'..."
+  if ! az containerapp show -n "$app_name" -g "$RG_NAME" &> /dev/null; then
+    log_info "Deploying placeholder Container App '$app_name'..."
+    # Create app placeholder with basic image
+    az containerapp create \
+      -n "$app_name" \
+      -g "$RG_NAME" \
+      --environment "$env_name" \
+      --image nginx:alpine \
+      --cpu 0.25 --memory 0.5Gi \
+      --min-replicas 0 --max-replicas 2 \
+      --ingress external --target-port 3000 > /dev/null
+    
+    log_info "Setting API Key secret placeholder..."
+    az containerapp secret set -n "$app_name" -g "$RG_NAME" --secrets api-key="placeholder-env-key-change-me" > /dev/null
+    
+    log_info "Setting configuration environment variables..."
+    az containerapp update \
+      -n "$app_name" \
+      -g "$RG_NAME" \
+      --set-env-vars PORT=3000 REDIS_URL="$redis_url" API_KEY=secretref:api-key > /dev/null
+      
+    log_success "App container '$app_name' placeholder deployed."
+  else
+    log_info "App container '$app_name' already exists."
+  fi
+}
+
+setup_app_placeholder "$DEV_CAE_NAME" "ca-app-dev" "redis://ca-redis-dev:6379"
+setup_app_placeholder "$PROD_CAE_NAME" "ca-app-prod" "redis://ca-redis-prod:6379"
+
+# 9. Create Service Principal for GitHub Actions scoped to Resource Group
+log_info "Generating deployment credentials for GitHub Actions..."
+SP_NAME="sp-github-url-shortener"
+SP_JSON=$(az ad sp create-for-rbac --name "$SP_NAME" --role contributor --scopes "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RG_NAME" --sdk-auth 2>/dev/null || true)
+
+if [ -n "$SP_JSON" ]; then
+  log_success "Service Principal created successfully."
+  echo ""
+  echo -e "${YELLOW}==================== GITHUB ACTIONS SECRET VALUE ====================${NC}"
+  echo "$SP_JSON"
+  echo -e "${YELLOW}=====================================================================${NC}"
+  echo ""
+  echo "Copy the JSON block above and add it to your GitHub Repository Secrets as: AZURE_CREDENTIALS"
+else
+  log_warning "Could not create Service Principal automatically (this often happens due to insufficient active directory permissions)."
+  log_warning "If so, please ask your Azure Administrator to create a Service Principal for you scoped to the Resource Group: '$RG_NAME'."
+fi
+
+log_success "Infrastructure setup check completed successfully."
