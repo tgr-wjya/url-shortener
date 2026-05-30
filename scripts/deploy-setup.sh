@@ -157,7 +157,7 @@ map_storage_to_env() {
 map_storage_to_env "$DEV_STORAGE_DEF" "$DEV_SHARE_NAME"
 map_storage_to_env "$PROD_STORAGE_DEF" "$PROD_SHARE_NAME"
 
-# 8. Deploy Redis Containers (Internal Ingress, Port 6379, Mounted Volume)
+# 8. Deploy Redis Containers using temporary YAML configs (to enable volume mounts)
 setup_redis() {
   local redis_name=$1
   local storage_def=$2
@@ -165,17 +165,48 @@ setup_redis() {
   log_info "Checking Redis Container App '$redis_name'..."
   if ! az containerapp show -n "$redis_name" -g "$RG_NAME" &> /dev/null; then
     log_info "Deploying Redis container '$redis_name' with persistent storage..."
+    
+    # Create temporary YAML file since CLI doesn't support volumes directly in 'create'
+    local temp_yaml=$(mktemp)
+    
+    cat <<EOF > "$temp_yaml"
+location: $LOCATION
+properties:
+  configuration:
+    ingress:
+      external: false
+      targetPort: 6379
+      transport: tcp
+  template:
+    containers:
+      - image: redis:7-alpine
+        name: redis
+        args:
+          - redis-server
+          - --appendonly
+          - "yes"
+          - --save
+          - "60"
+          - "1"
+        resources:
+          cpu: 0.25
+          memory: 0.5Gi
+        volumeMounts:
+          - mountPath: /data
+            volumeName: redis-volume
+    volumes:
+      - name: redis-volume
+        storageName: $storage_def
+        storageType: AzureFile
+EOF
+
     az containerapp create \
       -n "$redis_name" \
       -g "$RG_NAME" \
       --environment "$CAE_NAME" \
-      --image redis:7-alpine \
-      --cpu 0.25 --memory 0.5Gi \
-      --min-replicas 1 --max-replicas 1 \
-      --ingress internal --target-port 6379 \
-      --args "redis-server" "--appendonly" "yes" "--save" "60" "1" \
-      --volumes "[{\"name\":\"redis-volume\",\"type\":\"azureFile\",\"storageName\":\"$storage_def\"}]" \
-      --volume-mounts "[{\"volumeName\":\"redis-volume\",\"mountPath\":\"/data\"}]" > /dev/null
+      --yaml "$temp_yaml" > /dev/null
+      
+    rm -f "$temp_yaml"
     log_success "Redis container '$redis_name' deployed successfully."
   else
     log_info "Redis container '$redis_name' already exists."
@@ -187,8 +218,8 @@ setup_redis "ca-redis-prod" "$PROD_STORAGE_DEF"
 
 # 9. Deploy App Placeholders (External Ingress, Port 3000)
 setup_app_placeholder() {
-  local app_name=$2
-  local redis_url=$3
+  local app_name=$1
+  local redis_url=$2
   
   log_info "Checking App Container App '$app_name'..."
   if ! az containerapp show -n "$app_name" -g "$RG_NAME" &> /dev/null; then
@@ -217,8 +248,8 @@ setup_app_placeholder() {
   fi
 }
 
-setup_app_placeholder "$CAE_NAME" "ca-app-dev" "redis://ca-redis-dev:6379"
-setup_app_placeholder "$CAE_NAME" "ca-app-prod" "redis://ca-redis-prod:6379"
+setup_app_placeholder "ca-app-dev" "redis://ca-redis-dev:6379"
+setup_app_placeholder "ca-app-prod" "redis://ca-redis-prod:6379"
 
 # 10. Create Service Principal for GitHub Actions scoped to Resource Group
 log_info "Generating deployment credentials for GitHub Actions..."
