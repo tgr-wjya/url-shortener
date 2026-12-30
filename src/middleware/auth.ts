@@ -1,35 +1,36 @@
 import type { Context, Next } from "hono";
+import type { AppEnv } from "../types/env";
 
-const API_KEY = process.env.API_KEY;
-
-if (!API_KEY) {
-  throw new Error("API_KEY environment variable is required");
+async function sha256Bytes(value: string): Promise<Uint8Array> {
+  const encoded = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", encoded);
+  return new Uint8Array(digest);
 }
 
-export async function apiKeyAuth(c: Context, next: Next): Promise<Response | void> {
-  const providedKey = c.req.header("X-API-Key");
+export async function timingSafeEqualStrings(a: string, b: string): Promise<boolean> {
+  const [hashA, hashB] = await Promise.all([sha256Bytes(a), sha256Bytes(b)]);
+  return crypto.subtle.timingSafeEqual(hashA, hashB);
+}
 
-  if (!providedKey) {
-    return c.json({ error: "API key required" }, 401);
+export async function apiKeyAuth(c: Context<AppEnv>, next: Next): Promise<Response | undefined> {
+  const expected = c.env.API_KEY;
+  if (!expected || expected.trim() === "") {
+    return c.json({ error: "API authentication is not configured." }, 503);
   }
 
-  // Constant-time comparison to prevent timing attacks
-  if (!timingSafeEqual(providedKey, API_KEY!)) {
-    return c.json({ error: "Invalid API key" }, 401);
+  const headerKey = c.req.header("X-API-Key");
+  const authHeader = c.req.header("Authorization");
+  const bearerKey = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : undefined;
+  const provided = headerKey ?? bearerKey;
+
+  if (!provided) {
+    return c.json({ error: "API key required via X-API-Key header." }, 401);
+  }
+
+  const valid = await timingSafeEqualStrings(provided, expected);
+  if (!valid) {
+    return c.json({ error: "Invalid API key." }, 401);
   }
 
   await next();
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-
-  return result === 0;
 }

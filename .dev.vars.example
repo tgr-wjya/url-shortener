@@ -1,0 +1,2 @@
+# Local Wrangler secrets (copy to .dev.vars — never commit .dev.vars)
+API_KEY=replace-with-a-long-random-secret

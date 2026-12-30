@@ -1,30 +1,34 @@
 import type { Context, Next } from "hono";
-import { redis } from "../services/redis";
-import { logger } from "../utils/logger";
+import type { AppEnv } from "../types/env";
 
-const RATE_LIMIT_MAX = Number.parseInt(process.env.RATE_LIMIT_MAX || "100");
-const RATE_LIMIT_WINDOW = Number.parseInt(process.env.RATE_LIMIT_WINDOW || "3600");
+export function createRateLimitMiddleware(
+  binding: "REDIRECT_LIMITER" | "PUBLIC_API_LIMITER",
+  prefix: string,
+) {
+  return async (c: Context<AppEnv>, next: Next): Promise<Response | undefined> => {
+    const limiter = c.env[binding];
+    if (!limiter) {
+      await next();
+      return;
+    }
 
-export async function rateLimit(c: Context, next: Next): Promise<Response | void> {
-  const ip = c.req.header("X-Forwarded-For") || c.req.header("X-Real-IP") || "unknown";
-  const key = `ratelimit:ip:${ip}`;
+    // Strictly use Cloudflare's authoritative client IP header (never spoofable X-Forwarded-For)
+    const clientIp = c.req.header("CF-Connecting-IP") ?? "local";
+    const { success } = await limiter.limit({ key: `${prefix}:${clientIp}` });
 
-  const current = await redis.incr(key);
+    if (!success) {
+      console.warn(
+        JSON.stringify({
+          event: "rate_limited",
+          bucket: prefix,
+          path: c.req.path,
+        }),
+      );
+      return c.json({ error: "Rate limit exceeded. Try again shortly." }, 429, {
+        "Retry-After": "60",
+      });
+    }
 
-  if (current === 1) {
-    // First request, set expiration
-    await redis.expire(key, RATE_LIMIT_WINDOW);
-  }
-
-  if (current > RATE_LIMIT_MAX) {
-    logger.rateLimit(ip, c.req.path);
-
-    const ttl = await redis.ttl(key);
-
-    return c.json({ error: "Rate limit exceeded. Try again later." }, 429, {
-      "Retry-After": ttl.toString(),
-    });
-  }
-
-  await next();
+    await next();
+  };
 }

@@ -1,7 +1,6 @@
 node_modules/
+.wrangler/
+.dev.vars
 dist/
-.env
-.env.local
+coverage/
 *.log
-.DS_Store
-redis_data/

@@ -1,197 +1,85 @@
-# URL Shortener
+[![CI](https://github.com/tgr-wjya/url-shortener/actions/workflows/ci.yml/badge.svg)](https://github.com/tgr-wjya/url-shortener/actions/workflows/ci.yml)
 
-Personal URL shortener with anti-phishing confirmation page. Built with Bun, Hono, and Redis.
+# s.tegarwk.dev
 
-## Features
+hardened edge url shortener, anti-phishing verification interstitial, privacy-safe analytics, and chaotic evil lengthener built with hono, cloudflare workers, and d1.
 
-- 🔒 **Secure**: API key authentication, URL validation, rate limiting
-- ⚡ **Fast**: Bun runtime, Redis storage
-- 🛡️ **Anti-phishing**: Confirmation page shows destination before redirect
-- 📊 **Analytics**: Track clicks per link
-- 🐳 **Docker**: Easy deployment with Docker Compose
-- ☁️ **Railway-ready**: Deploy to Railway with one click
+live app: [https://s.tegarwk.dev/](https://s.tegarwk.dev/) · api docs: [https://s.tegarwk.dev/docs](https://s.tegarwk.dev/docs)
 
-## Tech Stack
+## architecture
 
-- **Runtime**: Bun
-- **Framework**: Hono
-- **Database**: Redis
-- **Deployment**: Docker, Railway
-- **Linter/Formatter**: Biome.js
-
-## Local Development
-
-### Prerequisites
-
-- [Bun](https://bun.sh) installed
-- Docker and Docker Compose installed
-
-### Setup
-
-1. Clone the repository:
-```bash
-git clone <repo-url>
-cd url-shortener
+```mermaid
+flowchart LR
+    REQ["Client Request"] --> RL["Workers Rate Limiter (CF-Connecting-IP)"]
+    RL --> HONO["Hono OpenAPI Router (Cloudflare Workers)"]
+    HONO --> UI["SSR Home, Validator Playground & Scalar /docs"]
+    HONO --> AUTH["SHA-256 timingSafeEqual X-API-Key"]
+    AUTH --> VAL["URL / SSRF / Punycode Validator"]
+    VAL --> D1["Cloudflare D1 (SQLite)"]
+    HONO --> REDIR["302 Direct or Zero-JS Interstitial"]
+    REDIR -. "waitUntil()" .-> D1
 ```
 
-2. Copy environment variables:
-```bash
-cp .env.example .env
+## key engineering decisions
+
+- **zero open-redirector abuse:** link creation and management require `X-API-Key` verified via SHA-256 + `crypto.subtle.timingSafeEqual` (no length timing leak). public visitors can test curated demo links and a read-only validator/evil-url preview without writing to d1.
+- **zero-js interstitial (stored-xss immune):** verification pages render parsed `scheme`, `host`, and `path` via server-escaped html with `Content-Security-Policy: default-src 'none'` and explicit proceed/cancel links (no forced auto-redirect, no untrusted `<script>` interpolation).
+- **ssrf & abuse filtering:** blocks non-http(s) schemes, embedded credentials, localhost/private/link-local/cgnat ipv4 & ipv6 (including hex/decimal ip forms), self-redirect loops (`s.tegarwk.dev`), reserved slugs, and high-abuse tlds; flags punycode (`xn--`) homographs on the interstitial.
+- **atomic edge storage & privacy-safe analytics:** slug creation relies on sqlite `PRIMARY KEY` uniqueness instead of racy `exists -> set` checks. redirects record atomic `clicks = clicks + 1` and coarse click events (`country`, `referer_host`, `device_class` — zero raw ip pii) inside `ctx.waitUntil(...)` so redirects stay fast.
+- **evil lengthener mode:** appends 45-80 cryptographically randomized corporate/sketchy query parameters (`/evil/<code>?...`) and always enforces the verification interstitial.
+
+## endpoints
+
+| method | path | auth | description |
+| --- | --- | --- | --- |
+| `GET` | `/` | public | live demo links, validator & evil preview playground, owner drawer |
+| `GET` | `/docs` | public | interactive scalar openapi 3.1 documentation |
+| `GET` | `/openapi.json` | public | generated openapi 3.1 schema |
+| `GET` | `/health` | public | worker + d1 readiness check |
+| `GET` | `/api/demo` | public (rate-limited) | curated demo links and live click counts |
+| `POST` | `/api/validate` | public (rate-limited) | validate url against ssrf/abuse rules + evil preview |
+| `POST` | `/api/links` | `X-API-Key` | create a `short` or `evil` link |
+| `GET` | `/api/links` | `X-API-Key` | list links with pagination and mode filter |
+| `GET` | `/api/links/:code` | `X-API-Key` | inspect link metadata |
+| `PATCH` | `/api/links/:code` | `X-API-Key` | toggle disabled, redirect mode, or expiry |
+| `DELETE` | `/api/links/:code` | `X-API-Key` | delete link and cascade click events |
+| `GET` | `/api/links/:code/stats` | `X-API-Key` | total clicks, top countries/referers, devices, 7-day trend |
+| `GET` | `/:code` | public (rate-limited) | direct `302` or anti-phishing interstitial |
+| `GET` | `/evil/:code` | public (rate-limited) | evil lengthener interstitial |
+
+## local development
+
+```sh
+cp .dev.vars.example .dev.vars
+bun install
+bun run db:migrate:local
+bun run dev
 ```
 
-3. Edit `.env` and set your API key:
-```bash
-API_KEY=your-secure-random-key-here
+verify typecheck, lint, tests, and bundle:
+
+```sh
+bun run typecheck
+bun run lint
+bun run test
+WRANGLER_HIDE_BANNER=true bunx wrangler deploy --dry-run
 ```
 
-4. Start services with Docker Compose:
-```bash
-docker-compose up --build
-```
+## deploying to cloudflare workers
 
-5. Server runs at http://localhost:3000
-
-### Testing
-
-Run tests:
-```bash
-bun test
-```
-
-### API Usage
-
-**Create short link:**
-```bash
-curl -X POST http://localhost:3000/api/shorten \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key" \
-  -d '{"url":"https://example.com"}'
-```
-
-Response:
-```json
-{
-  "shortCode": "a7Kx9p",
-  "shortUrl": "http://localhost:3000/a7Kx9p",
-  "destination": "https://example.com"
-}
-```
-
-**Create with custom slug:**
-```bash
-curl -X POST http://localhost:3000/api/shorten \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key" \
-  -d '{"url":"https://example.com","customSlug":"custom"}'
-```
-
-**Access short link:**
-Open http://localhost:3000/a7Kx9p in browser (shows confirmation page)
-
-**Get stats:**
-```bash
-curl http://localhost:3000/api/stats/a7Kx9p \
-  -H "X-API-Key: your-api-key"
-```
-
-## Deployment
-
-### Railway
-
-1. Push code to GitHub
-2. Create new Railway project
-3. Connect GitHub repo
-4. Add Redis addon
-5. Set environment variables:
-   - `API_KEY`: Your secure API key
-   - `REDIS_URL`: Auto-populated by Railway Redis addon
-6. Deploy!
-
-### Cloudflare DNS
-
-1. Add A/CNAME record pointing to Railway domain
-2. Enable SSL/TLS (Full mode)
-3. Enable "Always Use HTTPS" rule
-
-## API Endpoints
-
-### POST /api/shorten
-Create shortened URL (requires API key)
-
-**Request:**
-```json
-{
-  "url": "https://example.com",
-  "customSlug": "optional"
-}
-```
-
-**Response (201):**
-```json
-{
-  "shortCode": "a7Kx9p",
-  "shortUrl": "https://tegarwk.dev/a7Kx9p",
-  "destination": "https://example.com"
-}
-```
-
-### GET /:shortCode
-Redirect via confirmation page (public, rate limited)
-
-Returns HTML confirmation page with 3-second auto-redirect.
-
-### GET /api/stats/:shortCode
-View link statistics (requires API key)
-
-**Response (200):**
-```json
-{
-  "shortCode": "a7Kx9p",
-  "destination": "https://example.com",
-  "clicks": 42,
-  "createdAt": "2026-05-23T10:30:00Z"
-}
-```
-
-### GET /health
-Health check (public)
-
-**Response (200):**
-```json
-{
-  "status": "ok",
-  "redis": "connected",
-  "timestamp": "2026-05-23T10:30:00Z"
-}
-```
-
-## Security Features
-
-- **API Key Authentication**: Protects creation endpoint with constant-time comparison
-- **URL Validation**: Blocks localhost, private IPs, suspicious TLDs, XSS payloads
-- **Rate Limiting**: 100 requests/hour per IP on public endpoints
-- **HTTPS Enforcement**: Via Cloudflare
-- **Security Headers**: X-Content-Type-Options, X-Frame-Options, X-XSS-Protection
-- **HTML Escaping**: Prevents XSS in confirmation page
-
-## Environment Variables
-
-```bash
-# Required
-API_KEY=your-secure-random-key-here
-REDIS_URL=redis://localhost:6379
-
-# Optional
-PORT=3000
-NODE_ENV=production
-RATE_LIMIT_MAX=100
-RATE_LIMIT_WINDOW=3600
-```
-
-## License
-
-MIT
+1. create the d1 database and put its `database_id` into `wrangler.jsonc`:
+   ```sh
+   bunx wrangler d1 create url-shortener-db
+   ```
+2. apply migrations to remote d1:
+   ```sh
+   bun run db:migrate:remote
+   ```
+3. set the `API_KEY` worker secret:
+   ```sh
+   bunx wrangler secret put API_KEY
+   ```
+4. deploy via workers builds (`bun run deploy` / `npx wrangler deploy`) and bind custom domain `s.tegarwk.dev`.
 
 ---
-
 made with ◉‿◉
