@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.8.0",
+    "@sentry/cloudflare": "^11.30.0",
     "hono": "^4.13.28",
     "zod": "^4.6.7"
   },

@@ -22,7 +22,11 @@ async function req(
 ): Promise<Response> {
   const ctx = createExecutionContext();
   const request = new Request(`https://s.tegarwk.dev${path}`, init);
-  const res = await app.fetch(request, { ...testEnv, ...customEnv }, ctx);
+  const res = await app.fetch(
+    request as Parameters<typeof app.fetch>[0],
+    { ...testEnv, ...customEnv },
+    ctx,
+  );
   await waitOnExecutionContext(ctx);
   return res;
 }

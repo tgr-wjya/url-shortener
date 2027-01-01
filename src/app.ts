@@ -1,4 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { captureException } from "@sentry/cloudflare";
 import { cors } from "hono/cors";
 import { registerApiRoutes } from "./routes/api";
 import { registerRedirectRoutes } from "./routes/redirects";
@@ -110,6 +111,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
   app.notFound((c) => c.json({ error: "Not found." }, 404));
 
   app.onError((err, c) => {
+    captureException(err);
     console.error(JSON.stringify({ event: "unhandled_error", message: err.message }));
     return c.json({ error: "Internal server error." }, 500);
   });
